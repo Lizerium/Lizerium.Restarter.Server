@@ -2,8 +2,8 @@
  * Author: Nikolay Dvurechensky
  * Site: https://dvurechensky.pro/
  * Gmail: dvurechenskysoft@gmail.com
- * Last Updated: 05 декабря 2026 11:27:57
- * Version: 1.0.229
+ * Last Updated: 06 декабря 2026 09:07:13
+ * Version: 1.0.230
  */
 
 using System.Text.Json.Serialization;
