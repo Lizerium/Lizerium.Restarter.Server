@@ -36,15 +36,15 @@
 
 - Automatic restart if server process stops
 - Restart when no players online for configured time
-- Live player board in console
+- Daily file logs for events and player count changes
 - Mini HTTP API for bots / websites
 - Multilingual interface (English / Russian)
 - JSON configuration
 - Lightweight standalone .NET 8 utility
 
-## Console Preview
+## Logs
 
-![prev_en](media/en.png)
+Logs are written to `logs/restarter-YYYY-MM-DD.log` next to the application. Dates and timestamps use UTC. Restarter retains 30 calendar days of logs and checks retention at startup and daily while running. The player list is available through `/users`.
 
 ## Api
 

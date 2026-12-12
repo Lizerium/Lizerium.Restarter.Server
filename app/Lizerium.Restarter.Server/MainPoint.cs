@@ -2,8 +2,8 @@
  * Author: Nikolay Dvurechensky
  * Site: https://dvurechensky.pro/
  * Gmail: dvurechenskysoft@gmail.com
- * Last Updated: 10 декабря 2026 06:52:13
- * Version: 1.0.234
+ * Last Updated: 12 декабря 2026 06:53:00
+ * Version: 1.0.235
  */
 
 using System.Diagnostics;
@@ -18,58 +18,83 @@ using Lizerium.Restarter.Server.Services.Localizer;
 internal class MainPoint
 {
     static DateTime lastPlayerTime = DateTime.Now;
-    static Config config;
+    static Config config = null!;
+    static readonly RestarterLog log = new(Path.Combine(AppContext.BaseDirectory, "logs"));
 
     static void Main()
     {
         var exitsConfig = File.Exists("appsettings.json");
         if (!exitsConfig)
         {
-            Console.WriteLine(LangService.T("config_not_found"));
+            log.Write(LangService.T("config_not_found"));
             File.WriteAllText("appsettings.json", JsonSerializer.Serialize<Config>(new Config()));
-            Console.WriteLine(LangService.T("fill_values"));
-            Console.ReadLine();
+            log.Write(LangService.T("fill_values"));
             return;
         }
 
-        var text = File.ReadAllText("appsettings.json");
-
-        config = JsonSerializer.Deserialize<Config>(text);
-
-        if (config == null || !config.IsValid)
+        Config? loadedConfig;
+        try
         {
-            Console.WriteLine(LangService.T("config_invalid"));
-            Console.ReadLine();
+            loadedConfig = JsonSerializer.Deserialize<Config>(File.ReadAllText("appsettings.json"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            log.Write(LangService.T("config_invalid") + " " + ex.Message);
             return;
         }
+
+        if (loadedConfig == null || !loadedConfig.IsValid)
+        {
+            log.Write(LangService.T("config_invalid"));
+            return;
+        }
+        config = loadedConfig;
         LangService.Current = config.Language;
 
-        Console.WriteLine("[Monitor] " + LangService.T("starting_monitor")); ;
+        log.Write("[Monitor] " + LangService.T("starting_monitor"));
+        var lastStatusDay = DateTime.UtcNow.Date;
+        int? lastPlayerCount = null;
         var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (s, e) =>
         {
             e.Cancel = true;
             cts.Cancel();
-            Console.WriteLine(LangService.T("shutdown")); ;
+            log.Write(LangService.T("shutdown"));
         };
 
         var apiPoint = new ApiPoint(config);
         apiPoint.ActionLog += (msg) =>
         {
-            Console.WriteLine("[API]" + msg);
+            log.Write("[API] " + msg);
         };
         
-        var apiTask = Task.Run(async () => await apiPoint.Init(cts.Token));
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await apiPoint.Init(cts.Token);
+            }
+            catch (Exception ex)
+            {
+                log.Write("[API] " + ex);
+            }
+        });
 
         while (!cts.Token.IsCancellationRequested)
         {
+            var today = DateTime.UtcNow.Date;
+            if (today != lastStatusDay)
+            {
+                log.Write("[Monitor] Daily status");
+                lastStatusDay = today;
+            }
+
             if (!IsProcessRunning("flserver"))
             {
                 var msg = LangService.T("server_not_running", "flserver.exe");
-                Console.WriteLine(msg);
-                Log(msg);
+                log.Write(msg);
                 StartServer();
-                lastPlayerTime = DateTime.Now; // сброс таймера после рестарта
+                lastPlayerTime = DateTime.Now; // СЃР±СЂРѕСЃ С‚Р°Р№РјРµСЂР° РїРѕСЃР»Рµ СЂРµСЃС‚Р°СЂС‚Р°
             }
 
             if (File.Exists(config.StatsFilePath))
@@ -80,13 +105,13 @@ internal class MainPoint
 
                     var json = File.ReadAllText(config.StatsFilePath, Encoding.GetEncoding("windows-1251"));
 
-                    // 1. Чиним невалидные \uXXXX (например, \uK123 → \\uK123)
+                    // 1. Р§РёРЅРёРј РЅРµРІР°Р»РёРґРЅС‹Рµ \uXXXX (РЅР°РїСЂРёРјРµСЂ, \uK123 в†’ \\uK123)
                     json = Regex.Replace(json, @"\\u(?![0-9A-Fa-f]{4})", @"\\u");
 
-                    // 2. Чиним все другие неэкранированные слэши
+                    // 2. Р§РёРЅРёРј РІСЃРµ РґСЂСѓРіРёРµ РЅРµСЌРєСЂР°РЅРёСЂРѕРІР°РЅРЅС‹Рµ СЃР»СЌС€Рё
                     json = Regex.Replace(json, @"(?<!\\)\\(?![\\\/bfnrtu""])", @"\\");
 
-                    // 3. Пробуем десериализацию
+                    // 3. РџСЂРѕР±СѓРµРј РґРµСЃРµСЂРёР°Р»РёР·Р°С†РёСЋ
                     Stats? stats = null;
                     try
                     {
@@ -94,28 +119,30 @@ internal class MainPoint
                     }
                     catch (JsonException ex)
                     {
-                        Console.WriteLine(
+                        log.Write(
                             LangService.T("json_deserialize_failed", DateTime.Now, ex.Message));
-                        Console.WriteLine(LangService.T("corrupted_json"));
-                        Console.WriteLine(json.Substring(0, Math.Min(500, json.Length)) + "...");
+                        log.Write(LangService.T("corrupted_json"));
                     }
 
                     if (stats == null)
                     {
-                        Console.WriteLine(
+                        log.Write(
                             LangService.T("error_reading_file", DateTime.Now, config.StatsFilePath));
                         return;
                     }
 
-                    bool noPlayersNow = stats?.Players?.Length == 0;
+                    int? playerCount = stats.Players?.Length;
+                    bool noPlayersNow = playerCount == 0;
                     double totalUptimeMinutes = (DateTime.Now - lastPlayerTime).TotalMinutes;
-                    TimeSpan remaining = TimeSpan.FromMinutes(config.RestartIfNoPlayersAfterMinutes) - (DateTime.Now - lastPlayerTime);
-
-                    DrawPlayerBoard(stats.Players, remaining);
+                    if (playerCount.HasValue && playerCount != lastPlayerCount)
+                    {
+                        log.Write($"[Monitor] Players online: {playerCount}");
+                        lastPlayerCount = playerCount;
+                    }
 
                     if (noPlayersNow && totalUptimeMinutes >= config.RestartIfNoPlayersAfterMinutes)
                     {
-                        Console.WriteLine(
+                        log.Write(
                             LangService.T("restart_due_idle",
                             DateTime.Now,
                             totalUptimeMinutes));
@@ -125,7 +152,7 @@ internal class MainPoint
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine(
+                    log.Write(
                         LangService.T("error_reading_file", DateTime.Now, ex.Message));
                 }
             }
@@ -139,29 +166,14 @@ internal class MainPoint
         return Process.GetProcessesByName(name).Length > 0;
     }
 
-    static void Log(string message)
-    {
-        Console.WriteLine(message);
-        try
-        {
-            File.AppendAllText("flserver_monitor.log", message + Environment.NewLine);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine(
-                LangService.T("log_write_error", ex.Message));
-        }
-    }
-
     static void StartServer()
     {
         var filExist = File.Exists(config.ServerExecutablePath);
         if (!filExist)
         {
-            Console.WriteLine(
+            log.Write(
                 LangService.T("server_file_missing",
                 config.ServerExecutablePath));
-            Console.ReadLine();
             return;
         }
         var startInfo = new ProcessStartInfo
@@ -169,66 +181,11 @@ internal class MainPoint
             FileName = config.ServerExecutablePath,
             Arguments = "-c",
             WorkingDirectory = Path.GetDirectoryName(config.ServerExecutablePath),
-            UseShellExecute = true, // важно для GUI-приложений
+            UseShellExecute = true, // РІР°Р¶РЅРѕ РґР»СЏ GUI-РїСЂРёР»РѕР¶РµРЅРёР№
             WindowStyle = ProcessWindowStyle.Normal
         };
 
         Process.Start(startInfo);
-    }
-
-    static void DrawPlayerBoard(Player[] players, TimeSpan remaining)
-    {
-        Console.Clear();
-
-        int hours = remaining.Hours;
-        int minutes = remaining.Minutes;
-        int seconds = remaining.Seconds;
-
-        Console.WriteLine(
-            LangService.T("monitor_restart_in",
-            hours, minutes, seconds));
-
-        if (players == null || players.Length == 0)
-        {
-            Console.WriteLine(LangService.T("no_players"));
-            return;
-        }
-
-        if (players?.Length > 0)
-        {
-            for (int i = 0; i < players.Length; i++)
-            {
-                var p = players[i];
-                string rank = string.IsNullOrWhiteSpace(p.Rank) ? "?" : p.Rank;
-                string name = string.IsNullOrWhiteSpace(p.Name) ? LangService.T("unknown_player") : p.Name;
-                string system = string.IsNullOrWhiteSpace(p.System) ? LangService.T("unknown_system") : p.System;
-                string ship = string.IsNullOrWhiteSpace(p.Ship) ? LangService.T("unknown_ship") : p.Ship;
-
-                Console.ForegroundColor = ConsoleColor.Yellow;
-                Console.Write($"[{rank}] ");
-
-                Console.ForegroundColor = ConsoleColor.Cyan;
-                Console.Write($"{name}");
-
-                Console.ResetColor();
-                Console.Write(" " + LangService.T("flying_in_system") + " ");
-
-                Console.ForegroundColor = ConsoleColor.Magenta;
-                Console.Write($"{system}");
-
-                Console.ResetColor();
-                Console.Write(" " + LangService.T("on_ship") + " ");
-
-                Console.ForegroundColor = ConsoleColor.Green;
-                Console.WriteLine($"{ship}");
-
-                Console.ResetColor();
-            }
-        }
-        else
-        {
-            Console.WriteLine(LangService.T("no_players"));
-        }
     }
 
     static void RestartServer()
@@ -238,7 +195,7 @@ internal class MainPoint
             proc.Kill(true);
         }
 
-        Thread.Sleep(2000); // Ждём пока полностью выгрузится
+        Thread.Sleep(2000); // Р–РґС‘Рј РїРѕРєР° РїРѕР»РЅРѕСЃС‚СЊСЋ РІС‹РіСЂСѓР·РёС‚СЃСЏ
         StartServer();
     }
 }

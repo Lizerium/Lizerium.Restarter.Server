@@ -2,8 +2,8 @@
  * Author: Nikolay Dvurechensky
  * Site: https://dvurechensky.pro/
  * Gmail: dvurechenskysoft@gmail.com
- * Last Updated: 10 декабря 2026 06:52:13
- * Version: 1.0.234
+ * Last Updated: 12 декабря 2026 06:53:00
+ * Version: 1.0.235
  */
 
 using System.Text;
@@ -15,6 +15,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace Lizerium.Restarter.Server.Services;
 
@@ -37,6 +38,7 @@ public sealed class ApiPoint
         }
 
         var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
 
         // Слушаем все интерфейсы (включая внешний IP)
         builder.WebHost.UseUrls($"http://0.0.0.0:{AppConfig.ApiPort}");
@@ -94,6 +96,7 @@ public sealed class ApiPoint
             }
             catch (Exception ex)
             {
+                ActionLog?.Invoke(LangService.T("stats_read_failed", ex.Message));
                 ctx.Response.StatusCode = StatusCodes.Status500InternalServerError;
                 ctx.Response.ContentType = "application/json; charset=utf-8";
                 var error = LangService.T("stats_read_failed", ex.Message)
