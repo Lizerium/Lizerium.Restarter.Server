@@ -2,8 +2,8 @@
  * Author: Nikolay Dvurechensky
  * Site: https://dvurechensky.pro/
  * Gmail: dvurechenskysoft@gmail.com
- * Last Updated: 18 декабря 2026 06:52:10
- * Version: 1.0.241
+ * Last Updated: 19 декабря 2026 06:52:09
+ * Version: 1.0.242
  */
 
 namespace Lizerium.Restarter.Server.Services.Localizer
